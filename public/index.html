@@ -87,37 +87,57 @@
         place-items: center;
         padding: 24px 0 12px;
       }
-      .record {
-        width: min(260px, 54vw);
+      .button-row {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      .record,
+      .mute {
+        min-width: 170px;
+        min-height: 170px;
+        width: min(44vw, 200px);
         aspect-ratio: 1;
         border: 1px solid rgba(255,255,255,0.12);
         border-radius: 999px;
         background: radial-gradient(circle at 30% 30%, rgba(255,255,255,0.1), rgba(255,255,255,0.03) 40%, rgba(255,255,255,0.02) 60%, rgba(255,255,255,0.01));
         color: white;
-        font-size: clamp(28px, 5vw, 48px);
+        font-size: clamp(20px, 4vw, 32px);
         font-weight: 600;
         letter-spacing: -0.04em;
         cursor: pointer;
         display: grid;
         place-items: center;
         position: relative;
-        transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
+        transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease, opacity 140ms ease;
         box-shadow: inset 0 0 0 1px rgba(255,255,255,0.04), 0 0 0 0 rgba(255,255,255,0.08);
       }
-      .record:hover { transform: scale(1.02); border-color: rgba(255,255,255,0.28); }
-      .record:active { transform: scale(0.98); }
-      .record.active {
+      .mute {
+        min-width: 120px;
+        min-height: 120px;
+        width: min(28vw, 140px);
+        opacity: 0.95;
+      }
+      .record:hover,
+      .mute:hover { transform: scale(1.02); border-color: rgba(255,255,255,0.28); }
+      .record:active,
+      .mute:active { transform: scale(0.98); }
+      .record.active,
+      .mute.active {
         box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1), 0 0 80px rgba(255,255,255,0.12);
         border-color: rgba(255,255,255,0.28);
       }
-      .record::before {
+      .record::before,
+      .mute::before {
         content: "";
         position: absolute;
-        inset: 22px;
+        inset: 18px;
         border-radius: inherit;
         border: 1px solid rgba(255,255,255,0.1);
       }
-      .record span { position: relative; z-index: 1; }
+      .record span,
+      .mute span { position: relative; z-index: 1; }
       .status {
         display: grid;
         gap: 10px;
@@ -149,6 +169,7 @@
       @media (max-width: 640px) {
         .shell { padding: 18px; border-radius: 22px; }
         .top { flex-direction: column; }
+        .button-row { gap: 10px; }
       }
     </style>
   </head>
@@ -168,7 +189,10 @@
       </div>
 
       <div class="center">
-        <button class="record" id="recordButton"><span>Start Live</span></button>
+        <div class="button-row">
+          <button class="record" id="recordButton"><span>Start Live</span></button>
+          <button class="mute" id="muteButton"><span>Mute</span></button>
+        </div>
       </div>
 
       <section class="status">
@@ -181,12 +205,13 @@
 
       <div class="footer">
         <span>Continuous listening with client-side VAD.</span>
-        <span>Responses auto-play as soon as they arrive.</span>
+        <span>Mute pauses VAD while keeping Live mode ready.</span>
       </div>
     </main>
 
     <script>
       const recordButton = document.getElementById('recordButton');
+      const muteButton = document.getElementById('muteButton');
       const stateText = document.getElementById('stateText');
       const transcriptText = document.getElementById('transcriptText');
       const replyText = document.getElementById('replyText');
@@ -204,6 +229,7 @@
       const BUFFER_SIZE = 4096;
 
       let live = false;
+      let muted = false;
       let processing = false;
       let speaking = false;
       let stream = null;
@@ -215,7 +241,6 @@
       let turnFrames = [];
       let lastVoiceAt = 0;
       let speechStartedAt = 0;
-      let activeResumeTimer = null;
       let playbackUrl = null;
 
       const setPill = (element, state) => {
@@ -234,9 +259,14 @@
         errorText.textContent = message || '';
       };
 
-      const setButton = (isLive) => {
-        recordButton.classList.toggle('active', isLive);
-        recordButton.innerHTML = `<span>${isLive ? 'Stop Live' : 'Start Live'}</span>`;
+      const setButton = (button, isActive, onLabel, offLabel) => {
+        button.classList.toggle('active', isActive);
+        button.innerHTML = `<span>${isActive ? onLabel : offLabel}</span>`;
+      };
+
+      const updateButtons = () => {
+        setButton(recordButton, live, 'Stop Live', 'Start Live');
+        setButton(muteButton, muted, 'Unmute', 'Mute');
       };
 
       function rms(frame) {
@@ -250,11 +280,6 @@
 
       function cloneFrame(frame) {
         return new Float32Array(frame);
-      }
-
-      function normalizeFrame(frame) {
-        const clone = cloneFrame(frame);
-        return clone;
       }
 
       function pushPreRoll(frame) {
@@ -346,7 +371,7 @@
       }
 
       async function sendTurn(blob) {
-        setState('Sending', 'idle', 'live', 'idle');
+        setState('Sending', muted ? 'muted' : 'live', 'live', 'idle');
         const response = await fetch('/api/voice', {
           method: 'POST',
           headers: {
@@ -376,7 +401,7 @@
         clearPlaybackUrl();
         playbackUrl = URL.createObjectURL(audioBlob);
         player.src = playbackUrl;
-        setState('Playing', 'idle', 'idle', 'live');
+        setState('Playing', muted ? 'muted' : 'idle', 'idle', 'live');
         await player.play();
         await new Promise((resolve) => {
           const done = () => {
@@ -396,7 +421,7 @@
         const frames = turnFrames;
         turnFrames = [];
         speaking = false;
-        setState('Processing', 'idle', 'live', 'idle');
+        setState('Processing', muted ? 'muted' : 'live', 'live', 'idle');
 
         try {
           const sampleRate = audioContext?.sampleRate || 48000;
@@ -414,27 +439,23 @@
         } finally {
           processing = false;
           if (live) {
-            resumeListening();
+            await startListening();
           } else {
             setState('Ready', 'idle', 'idle', 'idle');
-            setButton(false);
+            updateButtons();
           }
         }
       }
 
       function finalizeSpeech() {
         if (!speaking || processing || !turnFrames.length) return;
-        if (activeResumeTimer) {
-          clearTimeout(activeResumeTimer);
-          activeResumeTimer = null;
-        }
         processTurn();
       }
 
       function handleAudioProcess(event) {
-        if (!live || processing) return;
+        if (!live || processing || muted) return;
         const input = event.inputBuffer.getChannelData(0);
-        const frame = normalizeFrame(input);
+        const frame = cloneFrame(input);
         const now = performance.now();
         const currentRms = rms(frame);
 
@@ -467,7 +488,11 @@
       }
 
       async function startListening() {
-        if (!live || processing) return;
+        if (!live || processing || muted) {
+          updateButtons();
+          setState(live ? 'Muted' : 'Ready', muted ? 'muted' : 'idle', 'idle', 'idle');
+          return;
+        }
         if (stream || audioContext) return;
 
         setError('');
@@ -498,31 +523,40 @@
         processorNode.connect(audioContext.destination);
       }
 
-      async function resumeListening() {
-        if (!live || processing) return;
-        await startListening();
-      }
-
       async function stopLive() {
         live = false;
         processing = false;
         speaking = false;
-        if (activeResumeTimer) {
-          clearTimeout(activeResumeTimer);
-          activeResumeTimer = null;
-        }
         await pauseListening();
-        setButton(false);
         setState('Ready', 'idle', 'idle', 'idle');
         transcriptText.textContent = 'Nothing yet';
         replyText.textContent = 'Nothing yet';
+        updateButtons();
       }
 
       async function goLive() {
         if (live) return;
         live = true;
-        setButton(true);
+        updateButtons();
         await startListening();
+      }
+
+      async function toggleMute() {
+        muted = !muted;
+        if (muted) {
+          speaking = false;
+          turnFrames = [];
+          preRollFrames = [];
+          await pauseListening();
+          setState(live ? 'Muted' : 'Ready', 'muted', 'idle', 'idle');
+          transcriptText.textContent = live ? 'Muted' : 'Nothing yet';
+          replyText.textContent = live ? 'Muted' : 'Nothing yet';
+        } else if (live) {
+          await startListening();
+        } else {
+          setState('Ready', 'idle', 'idle', 'idle');
+        }
+        updateButtons();
       }
 
       recordButton.addEventListener('click', async () => {
@@ -535,23 +569,32 @@
         } catch (error) {
           setError(error?.message || String(error));
           live = false;
-          setButton(false);
+          updateButtons();
           setState('Ready', 'idle', 'idle', 'idle');
         }
       });
 
+      muteButton.addEventListener('click', async () => {
+        try {
+          await toggleMute();
+        } catch (error) {
+          setError(error?.message || String(error));
+        }
+      });
+
       player.addEventListener('ended', () => {
-        if (live && !processing) {
-          resumeListening();
+        if (live && !processing && !muted) {
+          startListening();
         }
       });
 
       if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === 'undefined') {
         setError('This browser does not support live audio capture.');
         recordButton.disabled = true;
+        muteButton.disabled = true;
       }
 
-      setButton(false);
+      updateButtons();
       setState('Ready', 'idle', 'idle', 'idle');
     </script>
   </body>

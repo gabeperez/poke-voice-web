@@ -36,13 +36,19 @@ function getPokeApiKey(env: Env): string | undefined {
 async function sendToPoke(message: string, env: Env): Promise<string> {
   const apiKey = getPokeApiKey(env);
   if (!apiKey) {
+    console.log('[poke-voice-web] missing Poke API key; bypassing Poke webhook');
     return `Transcribed: ${message}`;
   }
 
-  const response = await fetch(env.POKE_WEBHOOK_URL || DEFAULT_POKE_URL, {
+  const url = env.POKE_WEBHOOK_URL || DEFAULT_POKE_URL;
+  console.log('[poke-voice-web] sending transcript to Poke', { url, source: env.POKE_SOURCE || 'poke-voice-web' });
+
+  const response = await fetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
+      'x-api-key': apiKey,
+      'x-poke-api-key': apiKey,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -50,6 +56,8 @@ async function sendToPoke(message: string, env: Env): Promise<string> {
       source: env.POKE_SOURCE || 'poke-voice-web',
     }),
   });
+
+  console.log('[poke-voice-web] Poke webhook response', { status: response.status, ok: response.ok, contentType: response.headers.get('content-type') || '' });
 
   if (!response.ok) {
     return `Poke webhook error ${response.status}. ${message}`;
@@ -67,6 +75,8 @@ async function sendToPoke(message: string, env: Env): Promise<string> {
 
 async function synthesize(text: string, env: Env): Promise<Response> {
   const url = `https://api.elevenlabs.io/v1/text-to-speech/${VOICE_ID}/stream?output_format=${encodeURIComponent(OUTPUT_FORMAT)}`;
+  console.log('[poke-voice-web] synthesizing reply with ElevenLabs', { url });
+
   const response = await fetch(url, {
     method: 'POST',
     headers: {
@@ -80,15 +90,23 @@ async function synthesize(text: string, env: Env): Promise<Response> {
     }),
   });
 
+  console.log('[poke-voice-web] ElevenLabs response', { status: response.status, ok: response.ok, contentType: response.headers.get('content-type') || '' });
+
   if (!response.ok || !response.body) {
     const errorText = await response.text().catch(() => '');
     throw new Error(`ElevenLabs failed (${response.status}): ${errorText || 'No audio returned'}`);
   }
 
-  return new Response(response.body, {
+  const audio = await response.arrayBuffer();
+  if (audio.byteLength === 0) {
+    throw new Error('ElevenLabs returned empty audio.');
+  }
+
+  return new Response(audio, {
     status: 200,
     headers: {
       'Content-Type': 'audio/mpeg',
+      'Content-Length': String(audio.byteLength),
       'Cache-Control': 'no-store',
     },
   });
@@ -116,10 +134,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       return Response.json({ error: 'No audio received.' }, { status: 400 });
     }
 
+    console.log('[poke-voice-web] received audio', { bytes: audio.byteLength, contentType });
+
     const transcription = await context.env.AI.run('@cf/openai/whisper-large-v3-turbo', {
       audio: asBytes(audio),
       task: 'transcribe',
     });
+
+    console.log('[poke-voice-web] transcription result', transcription);
 
     const transcript = extractText(transcription);
     if (!transcript) {
@@ -127,9 +149,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     }
 
     const reply = await sendToPoke(transcript, context.env);
+    console.log('[poke-voice-web] reply text', reply);
     return await synthesize(reply, context.env);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    console.log('[poke-voice-web] request failed', { message });
     return Response.json({ error: message }, { status: 500 });
   }
 };
