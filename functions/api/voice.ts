@@ -33,15 +33,27 @@ function getPokeApiKey(env: Env): string | undefined {
   return env.POKEAPIKEY || env.POKE_API_KEY;
 }
 
-async function sendToPoke(message: string, env: Env): Promise<string> {
+async function readBodyText(response: Response): Promise<string> {
+  try {
+    return await response.text();
+  } catch {
+    return '';
+  }
+}
+
+async function sendToPoke(message: string, env: Env, requestId: string): Promise<string> {
   const apiKey = getPokeApiKey(env);
   if (!apiKey) {
-    console.log('[poke-voice-web] missing Poke API key; bypassing Poke webhook');
+    console.log('[poke-voice-web]', requestId, 'missing Poke API key; bypassing Poke webhook');
     return `Transcribed: ${message}`;
   }
 
   const url = env.POKE_WEBHOOK_URL || DEFAULT_POKE_URL;
-  console.log('[poke-voice-web] sending transcript to Poke', { url, source: env.POKE_SOURCE || 'poke-voice-web' });
+  console.log('[poke-voice-web]', requestId, 'sending transcript to Poke', {
+    url,
+    source: env.POKE_SOURCE || 'poke-voice-web',
+    transcript: message,
+  });
 
   const response = await fetch(url, {
     method: 'POST',
@@ -57,7 +69,13 @@ async function sendToPoke(message: string, env: Env): Promise<string> {
     }),
   });
 
-  console.log('[poke-voice-web] Poke webhook response', { status: response.status, ok: response.ok, contentType: response.headers.get('content-type') || '' });
+  const responseBody = await readBodyText(response.clone());
+  console.log('[poke-voice-web]', requestId, 'Poke webhook response', {
+    status: response.status,
+    ok: response.ok,
+    contentType: response.headers.get('content-type') || '',
+    body: responseBody,
+  });
 
   if (!response.ok) {
     return `Poke webhook error ${response.status}. ${message}`;
@@ -65,17 +83,24 @@ async function sendToPoke(message: string, env: Env): Promise<string> {
 
   const contentType = response.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {
-    const data = await response.json();
-    return extractText(data) || message;
+    try {
+      const data = JSON.parse(responseBody);
+      return extractText(data) || message;
+    } catch (error) {
+      console.log('[poke-voice-web]', requestId, 'failed to parse Poke JSON response', {
+        error: error instanceof Error ? error.message : String(error),
+        body: responseBody,
+      });
+      return message;
+    }
   }
 
-  const text = await response.text();
-  return text.trim() || message;
+  return responseBody.trim() || message;
 }
 
-async function synthesize(text: string, env: Env): Promise<Response> {
+async function synthesize(text: string, env: Env, requestId: string, metadata: { transcript: string; reply: string }): Promise<Response> {
   const url = `https://api.elevenlabs.io/v1/text-to-speech/${VOICE_ID}/stream?output_format=${encodeURIComponent(OUTPUT_FORMAT)}`;
-  console.log('[poke-voice-web] synthesizing reply with ElevenLabs', { url });
+  console.log('[poke-voice-web]', requestId, 'synthesizing reply with ElevenLabs', { url, text });
 
   const response = await fetch(url, {
     method: 'POST',
@@ -90,10 +115,14 @@ async function synthesize(text: string, env: Env): Promise<Response> {
     }),
   });
 
-  console.log('[poke-voice-web] ElevenLabs response', { status: response.status, ok: response.ok, contentType: response.headers.get('content-type') || '' });
+  console.log('[poke-voice-web]', requestId, 'ElevenLabs response', {
+    status: response.status,
+    ok: response.ok,
+    contentType: response.headers.get('content-type') || '',
+  });
 
   if (!response.ok || !response.body) {
-    const errorText = await response.text().catch(() => '');
+    const errorText = await readBodyText(response.clone());
     throw new Error(`ElevenLabs failed (${response.status}): ${errorText || 'No audio returned'}`);
   }
 
@@ -108,11 +137,14 @@ async function synthesize(text: string, env: Env): Promise<Response> {
       'Content-Type': 'audio/mpeg',
       'Content-Length': String(audio.byteLength),
       'Cache-Control': 'no-store',
+      'X-Poke-Transcript': metadata.transcript,
+      'X-Poke-Response': metadata.reply,
     },
   });
 }
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
+  const requestId = crypto.randomUUID();
   try {
     const contentType = context.request.headers.get('content-type') || '';
     let audio: ArrayBuffer;
@@ -134,26 +166,28 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       return Response.json({ error: 'No audio received.' }, { status: 400 });
     }
 
-    console.log('[poke-voice-web] received audio', { bytes: audio.byteLength, contentType });
+    console.log('[poke-voice-web]', requestId, 'received audio', { bytes: audio.byteLength, contentType });
 
     const transcription = await context.env.AI.run('@cf/openai/whisper-large-v3-turbo', {
       audio: asBytes(audio),
       task: 'transcribe',
     });
 
-    console.log('[poke-voice-web] transcription result', transcription);
+    console.log('[poke-voice-web]', requestId, 'Whisper raw result', transcription);
 
-    const transcript = extractText(transcription);
+    const transcript = extractText(transcription) || '';
+    console.log('[poke-voice-web]', requestId, 'Whisper extracted transcript', { transcript });
+
     if (!transcript) {
       return Response.json({ error: 'Transcription returned no text.' }, { status: 502 });
     }
 
-    const reply = await sendToPoke(transcript, context.env);
-    console.log('[poke-voice-web] reply text', reply);
-    return await synthesize(reply, context.env);
+    const reply = await sendToPoke(transcript, context.env, requestId);
+    console.log('[poke-voice-web]', requestId, 'Poke response text selected for synthesis', { reply });
+    return await synthesize(reply, context.env, requestId, { transcript, reply });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.log('[poke-voice-web] request failed', { message });
+    console.log('[poke-voice-web]', requestId, 'request failed', { message });
     return Response.json({ error: message }, { status: 500 });
   }
 };

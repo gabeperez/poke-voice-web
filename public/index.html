@@ -155,6 +155,19 @@
         color: var(--muted);
       }
       .status-line strong { color: var(--text); font-weight: 500; text-align: right; }
+      .value-wrap {
+        display: grid;
+        gap: 6px;
+        text-align: right;
+        justify-items: end;
+      }
+      .value {
+        max-width: min(100%, 48ch);
+        white-space: normal;
+        word-break: break-word;
+        color: var(--text);
+        font-weight: 500;
+      }
       audio { width: 100%; margin-top: 10px; }
       .footer {
         margin-top: 14px;
@@ -197,8 +210,14 @@
 
       <section class="status">
         <div class="status-line"><span>State</span><strong id="stateText">Ready</strong></div>
-        <div class="status-line"><span>Last turn</span><strong id="transcriptText">Nothing yet</strong></div>
-        <div class="status-line"><span>Reply</span><strong id="replyText">Nothing yet</strong></div>
+        <div class="status-line">
+          <span>Transcript</span>
+          <strong class="value-wrap"><span id="transcriptText" class="value">Nothing yet</span></strong>
+        </div>
+        <div class="status-line">
+          <span>Poke Response</span>
+          <strong class="value-wrap"><span id="replyText" class="value">Nothing yet</span></strong>
+        </div>
         <audio id="player" controls autoplay></audio>
         <div id="errorText" class="error"></div>
       </section>
@@ -394,23 +413,44 @@
           throw new Error(text || 'Expected audio response from backend.');
         }
 
-        return await response.blob();
+        const audioBlob = await response.blob();
+        const transcript = response.headers.get('x-poke-transcript') || '';
+        const reply = response.headers.get('x-poke-response') || '';
+        console.log('[poke-voice-web] received audio blob', {
+          type: audioBlob.type,
+          size: audioBlob.size,
+          transcript,
+          reply,
+        });
+        return { audioBlob, transcript, reply };
       }
 
-      async function playReply(audioBlob) {
+      async function playReply(audioBlob, replyTextValue) {
+        if (!(audioBlob instanceof Blob)) {
+          throw new Error('Expected a Blob audio response.');
+        }
+
+        if (audioBlob.size === 0) {
+          throw new Error('Audio blob was empty.');
+        }
+
         clearPlaybackUrl();
         playbackUrl = URL.createObjectURL(audioBlob);
+        player.pause();
+        player.removeAttribute('src');
         player.src = playbackUrl;
+        player.load();
         setState('Playing', muted ? 'muted' : 'idle', 'idle', 'live');
+        replyText.textContent = replyTextValue || `Playing ${audioBlob.type || 'audio'} (${Math.round(audioBlob.size / 1024)} KB)`;
         await player.play();
         await new Promise((resolve) => {
           const done = () => {
             player.removeEventListener('ended', done);
-            player.removeEventListener('pause', done);
+            player.removeEventListener('error', done);
             resolve();
           };
           player.addEventListener('ended', done);
-          player.addEventListener('pause', done);
+          player.addEventListener('error', done);
         });
         clearPlaybackUrl();
       }
@@ -427,11 +467,11 @@
           const sampleRate = audioContext?.sampleRate || 48000;
           await pauseListening();
           const wavBlob = encodeWav(frames, sampleRate);
-          const audioBlob = await sendTurn(wavBlob);
-          transcriptText.textContent = 'Turn sent';
-          replyText.textContent = 'Reply received';
+          const result = await sendTurn(wavBlob);
+          transcriptText.textContent = result.transcript || 'No transcript returned';
+          replyText.textContent = result.reply || 'No Poke response text returned';
           setError('');
-          await playReply(audioBlob);
+          await playReply(result.audioBlob, result.reply);
         } catch (error) {
           setError(error?.message || String(error));
           transcriptText.textContent = 'Nothing yet';
