@@ -1,6 +1,7 @@
 export interface Env {
   AI: Ai;
   ELEVENLABS_API_KEY: string;
+  POKEAPIKEY?: string;
   POKE_API_KEY?: string;
   POKE_SOURCE?: string;
   POKE_WEBHOOK_URL?: string;
@@ -28,8 +29,12 @@ function extractText(value: unknown): string | undefined {
   return undefined;
 }
 
+function getPokeApiKey(env: Env): string | undefined {
+  return env.POKEAPIKEY || env.POKE_API_KEY;
+}
+
 async function sendToPoke(message: string, env: Env): Promise<string> {
-  const apiKey = env.POKE_API_KEY;
+  const apiKey = getPokeApiKey(env);
   if (!apiKey) {
     return `Transcribed: ${message}`;
   }
@@ -91,7 +96,22 @@ async function synthesize(text: string, env: Env): Promise<Response> {
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   try {
-    const audio = await context.request.arrayBuffer();
+    const contentType = context.request.headers.get('content-type') || '';
+    let audio: ArrayBuffer;
+
+    if (contentType.includes('application/json')) {
+      const payload = await context.request.json<{ audio?: string }>();
+      if (!payload?.audio) {
+        return Response.json({ error: 'No audio received.' }, { status: 400 });
+      }
+      const raw = atob(payload.audio);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+      audio = bytes.buffer;
+    } else {
+      audio = await context.request.arrayBuffer();
+    }
+
     if (audio.byteLength === 0) {
       return Response.json({ error: 'No audio received.' }, { status: 400 });
     }
