@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nothing Voice</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #050505;
+        --panel: #0c0c0c;
+        --line: rgba(255,255,255,0.08);
+        --text: rgba(255,255,255,0.94);
+        --muted: rgba(255,255,255,0.58);
+        --hot: #fff;
+        --cold: #777;
+        --good: #7cffb2;
+        --warn: #ffd36e;
+        --bad: #ff7a7a;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background:
+          radial-gradient(circle at top, rgba(255,255,255,0.08), transparent 30%),
+          linear-gradient(180deg, #090909 0%, #050505 100%);
+        color: var(--text);
+        display: grid;
+        place-items: center;
+      }
+      .shell {
+        width: min(720px, calc(100vw - 32px));
+        border: 1px solid var(--line);
+        border-radius: 28px;
+        background: rgba(12,12,12,0.86);
+        backdrop-filter: blur(24px);
+        box-shadow: 0 30px 100px rgba(0,0,0,0.55);
+        padding: 28px;
+      }
+      .top {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        align-items: flex-start;
+        margin-bottom: 28px;
+      }
+      .brand {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .label {
+        font-size: 12px;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(34px, 6vw, 64px);
+        line-height: 0.95;
+        font-weight: 600;
+      }
+      .sub {
+        color: var(--muted);
+        max-width: 48ch;
+        line-height: 1.5;
+        font-size: 14px;
+      }
+      .pill-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .pill {
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 8px 12px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .pill.active { color: var(--hot); border-color: rgba(255,255,255,0.2); }
+      .center {
+        display: grid;
+        place-items: center;
+        padding: 24px 0 12px;
+      }
+      .record {
+        width: min(260px, 54vw);
+        aspect-ratio: 1;
+        border: 1px solid rgba(255,255,255,0.12);
+        border-radius: 999px;
+        background: radial-gradient(circle at 30% 30%, rgba(255,255,255,0.1), rgba(255,255,255,0.03) 40%, rgba(255,255,255,0.02) 60%, rgba(255,255,255,0.01));
+        color: white;
+        font-size: clamp(28px, 5vw, 48px);
+        font-weight: 600;
+        letter-spacing: -0.04em;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+        position: relative;
+        transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
+        box-shadow: inset 0 0 0 1px rgba(255,255,255,0.04), 0 0 0 0 rgba(255,255,255,0.08);
+      }
+      .record:hover { transform: scale(1.02); border-color: rgba(255,255,255,0.28); }
+      .record:active { transform: scale(0.98); }
+      .record.active {
+        box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1), 0 0 80px rgba(255,255,255,0.12);
+        border-color: rgba(255,255,255,0.28);
+      }
+      .record::before {
+        content: "";
+        position: absolute;
+        inset: 22px;
+        border-radius: inherit;
+        border: 1px solid rgba(255,255,255,0.1);
+      }
+      .record span { position: relative; z-index: 1; }
+      .status {
+        display: grid;
+        gap: 10px;
+        margin-top: 22px;
+        padding: 18px;
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        background: rgba(255,255,255,0.02);
+      }
+      .status-line {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .status-line strong { color: var(--text); font-weight: 500; }
+      audio { width: 100%; margin-top: 10px; }
+      .footer {
+        margin-top: 14px;
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        color: var(--cold);
+        font-size: 12px;
+        flex-wrap: wrap;
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 999px;
+        background: var(--cold);
+        display: inline-block;
+        margin-right: 8px;
+        box-shadow: 0 0 0 0 rgba(255,255,255,0.0);
+      }
+      .dot.good { background: var(--good); }
+      .dot.warn { background: var(--warn); }
+      .dot.bad { background: var(--bad); }
+      .error { color: var(--bad); }
+      @media (max-width: 640px) {
+        .shell { padding: 18px; border-radius: 22px; }
+        .top { flex-direction: column; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <div class="top">
+        <div class="brand">
+          <div class="label">Nothing voice</div>
+          <h1>poke-voice-web</h1>
+          <div class="sub">Press record, speak, and the backend will transcribe audio with Cloudflare Workers AI, send the text to Poke, synthesize the reply with ElevenLabs, and play it back here.</div>
+        </div>
+        <div class="pill-row">
+          <div class="pill active" id="pillMic">mic idle</div>
+          <div class="pill" id="pillCloud">cloud idle</div>
+          <div class="pill" id="pillAudio">audio idle</div>
+        </div>
+      </div>
+
+      <div class="center">
+        <button class="record" id="recordButton"><span>Record</span></button>
+      </div>
+
+      <section class="status">
+        <div class="status-line"><span>State</span><strong id="stateText">Ready</strong></div>
+        <div class="status-line"><span>Transcript</span><strong id="transcriptText">Nothing yet</strong></div>
+        <div class="status-line"><span>Reply</span><strong id="replyText">Nothing yet</strong></div>
+        <audio id="player" controls autoplay></audio>
+        <div id="errorText" class="error"></div>
+      </section>
+
+      <div class="footer">
+        <span>Minimal, quiet, and fast.</span>
+        <span>Audio auto-plays after synthesis.</span>
+      </div>
+    </main>
+
+    <script>
+      const recordButton = document.getElementById('recordButton');
+      const stateText = document.getElementById('stateText');
+      const transcriptText = document.getElementById('transcriptText');
+      const replyText = document.getElementById('replyText');
+      const errorText = document.getElementById('errorText');
+      const player = document.getElementById('player');
+      const pillMic = document.getElementById('pillMic');
+      const pillCloud = document.getElementById('pillCloud');
+      const pillAudio = document.getElementById('pillAudio');
+
+      let recorder;
+      let stream;
+      let chunks = [];
+      let busy = false;
+
+      const setState = (state, mic = 'idle', cloud = 'idle', audio = 'idle') => {
+        stateText.textContent = state;
+        pillMic.textContent = `mic ${mic}`;
+        pillCloud.textContent = `cloud ${cloud}`;
+        pillAudio.textContent = `audio ${audio}`;
+        pillMic.className = `pill ${mic === 'live' ? 'active' : ''}`;
+        pillCloud.className = `pill ${cloud === 'live' ? 'active' : ''}`;
+        pillAudio.className = `pill ${audio === 'live' ? 'active' : ''}`;
+      };
+
+      const setError = (message) => {
+        errorText.textContent = message || '';
+      };
+
+      const stopStream = () => {
+        if (stream) {
+          stream.getTracks().forEach((track) => track.stop());
+          stream = null;
+        }
+      };
+
+      async function startRecording() {
+        if (busy) return;
+        setError('');
+        transcriptText.textContent = 'Listening...';
+        replyText.textContent = 'Waiting...';
+        setState('Listening', 'live', 'idle', 'idle');
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recorder = new MediaRecorder(stream);
+        chunks = [];
+        recorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) chunks.push(event.data);
+        };
+        recorder.onstop = uploadAndPlay;
+        recorder.start();
+        recordButton.classList.add('active');
+        recordButton.innerHTML = '<span>Stop</span>';
+      }
+
+      async function stopRecording() {
+        if (!recorder || recorder.state === 'inactive') return;
+        busy = true;
+        setState('Processing', 'idle', 'live', 'idle');
+        recorder.stop();
+        recordButton.classList.remove('active');
+        recordButton.innerHTML = '<span>Record</span>';
+        stopStream();
+      }
+
+      async function uploadAndPlay() {
+        try {
+          const blob = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' });
+          setState('Transcribing', 'idle', 'live', 'idle');
+          const response = await fetch('/api/voice', {
+            method: 'POST',
+            headers: {
+              'Content-Type': blob.type || 'audio/webm',
+            },
+            body: blob,
+          });
+
+          const contentType = response.headers.get('content-type') || '';
+          if (!response.ok) {
+            let message = `Request failed (${response.status})`;
+            if (contentType.includes('application/json')) {
+              const data = await response.json();
+              message = data?.error || message;
+            } else {
+              message = await response.text();
+            }
+            throw new Error(message);
+          }
+
+          if (contentType.startsWith('audio/')) {
+            setState('Playing', 'idle', 'idle', 'live');
+            const audioBlob = await response.blob();
+            const url = URL.createObjectURL(audioBlob);
+            player.src = url;
+            await player.play();
+            transcriptText.textContent = 'Transcribed and sent';
+            replyText.textContent = 'Synthesized response ready';
+            setError('');
+            return;
+          }
+
+          if (contentType.includes('application/json')) {
+            const data = await response.json();
+            transcriptText.textContent = data.transcript || 'Nothing yet';
+            replyText.textContent = data.reply || 'Nothing yet';
+            setError(data.error || '');
+          } else {
+            const text = await response.text();
+            setError(text);
+          }
+        } catch (error) {
+          setError(error?.message || String(error));
+          setState('Ready', 'idle', 'idle', 'idle');
+          transcriptText.textContent = 'Nothing yet';
+          replyText.textContent = 'Nothing yet';
+        } finally {
+          busy = false;
+          recordButton.innerHTML = '<span>Record</span>';
+          recordButton.classList.remove('active');
+          setState('Ready', 'idle', 'idle', 'idle');
+        }
+      }
+
+      recordButton.addEventListener('click', async () => {
+        try {
+          if (recorder && recorder.state === 'recording') {
+            await stopRecording();
+          } else {
+            await startRecording();
+          }
+        } catch (error) {
+          setError(error?.message || String(error));
+          setState('Ready', 'idle', 'idle', 'idle');
+        }
+      });
+
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        setError('This browser does not support audio recording.');
+        recordButton.disabled = true;
+      }
+    </script>
+  </body>
+</html>
