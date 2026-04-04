@@ -1,0 +1,8 @@
+{
+  "name": "poke-voice-web",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "rm -rf dist && mkdir -p dist && cp -R public/. dist/"
+  }
+}
